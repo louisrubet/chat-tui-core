@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.13.0
+
+- `Event::Activity`: work in progress, shown dimmed after the name and version above the chat list ("gmessages-tui v1.4.0 · syncing 12/450 chats, 3200 messages"), until `None` (`App::activity`).
+
 ## v1.12.1
 
 - No more flicker: each screen is shown once drawn, not cleared then half drawn (synchronized updates, in Ghostty, kitty, WezTerm, foot, iTerm2…; other terminals ignore them).
