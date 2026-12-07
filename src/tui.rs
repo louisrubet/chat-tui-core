@@ -373,6 +373,8 @@ pub struct App {
     pub name: String,
     /// Version of the application, after its name; none if empty.
     pub version: String,
+    /// Work in progress, shown after the version (see [`crate::Event::Activity`]).
+    pub activity: Option<String>,
     pub discussions: Vec<Discussion>,
     pub settings: Settings,
     typing: Vec<Typing>,
@@ -414,6 +416,7 @@ impl App {
         App {
             name: String::new(),
             version: String::new(),
+            activity: None,
             discussions,
             settings: Settings::default(),
             typing: Vec::new(),
@@ -1763,6 +1766,12 @@ impl App {
             }
             _ => "type to find   Enter results   Esc back".to_string(),
         };
+        // The version, then the work in progress if any.
+        let version = match &self.activity {
+            Some(activity) if self.version.is_empty() => format!("\u{b7} {activity}"),
+            Some(activity) => format!("{} \u{b7} {activity}", self.version),
+            None => self.version.clone(),
+        };
         match &mut self.screen {
             Screen::List { selected, scroll } => {
                 self.list_page = draw_list(
@@ -1770,7 +1779,7 @@ impl App {
                     &self.discussions,
                     &typing,
                     &self.marked,
-                    Some((self.name.as_str(), self.version.as_str()))
+                    Some((self.name.as_str(), version.as_str()))
                         .filter(|(name, _)| !name.is_empty()),
                     None,
                     self.folder,
@@ -4140,6 +4149,10 @@ mod tests {
             screen(&mut app).contains("signal-tui v1.4.0+dfa66"),
             "on the same line"
         );
+        app.activity = Some("syncing 3/40".to_string());
+        assert!(screen(&mut app).contains("signal-tui v1.4.0+dfa66 \u{b7} syncing 3/40"));
+        app.activity = None;
+        assert!(!screen(&mut app).contains("syncing"));
     }
 
     #[test]

@@ -661,6 +661,7 @@ fn handle_event(
             }
         }
         Event::Status(status) => app.set_status(status),
+        Event::Activity(activity) => app.activity = activity,
     }
 }
 

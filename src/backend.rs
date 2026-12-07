@@ -93,6 +93,9 @@ pub enum Event {
     Missed(Vec<(ChatId, MessageId)>),
     /// Shown in the footer, e.g. a lost connection.
     Status(String),
+    /// Work in progress, shown dimmed after the name and version above the chat list, e.g.
+    /// "syncing 12/450"; `None` once done.
+    Activity(Option<String>),
 }
 
 /// A messaging service, as the interface uses it.
