@@ -58,6 +58,10 @@ pub enum Tone {
     Accent,
     /// Something went wrong (a message not sent).
     Alert,
+    /// A count to be seen first, as a pill: reversed in the accent (new messages).
+    Pill,
+    /// Something went wrong, as a pill: reversed in red (a message not sent).
+    AlertPill,
     /// Someone, by a number of their own ([`person_tone`]).
     Person(u8),
 }

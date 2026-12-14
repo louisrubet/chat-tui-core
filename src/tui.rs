@@ -2052,16 +2052,23 @@ fn print_line(
             .map_or(ui::Tone::Normal, |t| t.tone);
         let color = match tone {
             _ if !colors() => None,
-            ui::Tone::Alert => Some(Color::Red),
+            ui::Tone::Alert | ui::Tone::AlertPill => Some(Color::Red),
             _ if selected => Some(ACCENT),
-            ui::Tone::Accent => Some(ACCENT),
+            ui::Tone::Accent | ui::Tone::Pill => Some(ACCENT),
             ui::Tone::Person(n) => PERSON_COLORS.get(n as usize).copied(),
             ui::Tone::Normal | ui::Tone::Dim => None,
         };
         if let Some(color) = color {
             queue!(out, SetForegroundColor(color))?;
         }
-        if selected {
+        let pill = matches!(tone, ui::Tone::Pill | ui::Tone::AlertPill);
+        if pill {
+            // On a selected line, reversed already, not reversed: it stands out either way.
+            if !selected {
+                queue!(out, SetAttribute(Attribute::Reverse))?;
+            }
+            queue!(out, SetAttribute(Attribute::Bold))?;
+        } else if selected {
             queue!(out, SetAttribute(Attribute::Reverse))?;
         } else if tone == ui::Tone::Dim {
             queue!(out, SetAttribute(Attribute::Dim))?;
@@ -2160,27 +2167,21 @@ fn entries(discussions: &[Discussion], folder: Option<Folder>, with_folders: boo
     entries
 }
 
-/// `n` new messages: a circled number from ① to ⑳, digits beyond ("21", "99+"), nothing
-/// for none. Not ㉑ and above: they take two columns where ① to ⑳ take one, and would
-/// stick out on the left.
-fn unread_badge(n: usize) -> String {
-    match n {
-        0 => String::new(),
-        1..=20 => char::from_u32(0x2460 + n as u32 - 1).map_or_else(|| n.to_string(), String::from),
-        21..=99 => n.to_string(),
-        _ => "99+".to_string(),
+/// The pills at the end of a chat's preview: a red "!" when our last message was not sent,
+/// then the new messages. As in Signal and Google Messages: a dot for one, which is also a
+/// chat marked unread, their number beyond ("99+" past 99), a space on both sides.
+fn pills(discussion: &Discussion) -> Vec<(String, ui::Tone)> {
+    let mut pills = Vec::new();
+    if discussion.not_sent() {
+        pills.push((" ! ".to_string(), ui::Tone::AlertPill));
     }
-}
-
-/// What goes in front of a chat in the list: [`unread_badge`], after "❗" when our last
-/// message was not sent (alone with more than ⑳ new messages, for want of room).
-fn list_badge(discussion: &Discussion) -> String {
-    let unread = unread_badge(discussion.unread);
-    match (discussion.not_sent(), discussion.unread) {
-        (false, _) => unread,
-        (true, 0..=20) => format!("\u{2757}{unread}"),
-        (true, _) => "\u{2757}".to_string(),
+    match discussion.unread {
+        0 => {}
+        1 => pills.push(("\u{25cf}".to_string(), ui::Tone::Accent)),
+        n @ 2..=99 => pills.push((format!(" {n} "), ui::Tone::Pill)),
+        _ => pills.push((" 99+ ".to_string(), ui::Tone::Pill)),
     }
+    pills
 }
 
 /// The last message of a chat in a line, for the second line of the chat in the list:
@@ -2506,30 +2507,22 @@ fn draw_list(
                 if marked.contains(&idx) {
                     title.insert_str(0, "\u{2713} ");
                 }
-                // Number of new messages in front, right-aligned in a 4-column prefix: "  ③ ",
-                // "99+ "; after a red "❗" when our last message was not sent: " ❗ ", "❗③ ".
-                // When the last message was sent at the end, a column from the edge.
-                let badge = ui::pad_right(&list_badge(discussion), 3);
+                // The time at the end, a column from the edge.
                 let time = discussion
                     .messages
                     .last()
                     .map(|m| format!("  {} ", list_time(m.timestamp, now)))
                     .unwrap_or_default();
-                let room = width.saturating_sub(4 + ui::width_of(&time));
+                let room = width.saturating_sub(2 + ui::width_of(&time));
                 let name = ui::pad_left(&title, room);
-                let text = format!("{badge} {name}{time}");
-                let name_start = badge.len() + 1;
+                let text = format!("  {name}{time}");
+                let name_start = 2;
                 let time_start = name_start + name.len();
                 // The name in bold, over its preview; with new messages, the name and the time
                 // in the accent.
                 let unread = discussion.unread > 0;
                 let name_end = name_start + name.trim_end().len();
-                let mut tones = vec![
-                    Toned {
-                        start: 0,
-                        end: badge.len(),
-                        tone: ui::Tone::Accent,
-                    },
+                let tones = [
                     Toned {
                         start: name_start,
                         end: if unread { name_end } else { name_start },
@@ -2545,13 +2538,6 @@ fn draw_list(
                         },
                     },
                 ];
-                if let Some(at) = badge.find('\u{2757}') {
-                    tones.push(Toned {
-                        start: at,
-                        end: at + '\u{2757}'.len_utf8(),
-                        tone: ui::Tone::Alert,
-                    });
-                }
                 let bold = Styled {
                     start: name_start,
                     end: name_end,
@@ -2561,12 +2547,16 @@ fn draw_list(
                 continue;
             }
             Some(Row::Preview(idx)) => {
-                // In italics, under the name and further in; dimmed, unless new.
-                let preview = ui::trunc(&preview(&discussions[*idx]), width.saturating_sub(7));
-                let text = ui::pad_left(&format!("      {preview}"), width);
+                // In italics, under the name and further in; dimmed, unless new. The pills at
+                // the end, under the time.
+                let pills = pills(&discussions[*idx]);
+                let pills_width: usize = pills.iter().map(|(p, _)| ui::width_of(p) + 1).sum();
+                let room = width.saturating_sub(4 + pills_width + 1);
+                let preview = ui::trunc(&preview(&discussions[*idx]), room.saturating_sub(1));
+                let mut text = format!("    {}", ui::pad_left(&preview, room));
                 let italic = Styled {
-                    start: 6,
-                    end: 6 + preview.len(),
+                    start: 4,
+                    end: 4 + preview.len(),
                     style: data::Style::Italic,
                 };
                 let tone = if discussions[*idx].unread > 0 {
@@ -2574,7 +2564,17 @@ fn draw_list(
                 } else {
                     ui::Tone::Dim
                 };
-                let tones = [whole(&text, tone)];
+                let mut tones = vec![whole(&text, tone)];
+                for (pill, tone) in pills {
+                    text.push(' ');
+                    tones.push(Toned {
+                        start: text.len(),
+                        end: text.len() + pill.len(),
+                        tone,
+                    });
+                    text.push_str(&pill);
+                }
+                text.push(' ');
                 print_line(out, y as u16, &text, &[italic], &tones, *idx == selected)?;
                 continue;
             }
@@ -3805,7 +3805,7 @@ mod tests {
         let preview = preview(&app.discussions[0]);
         assert!(!preview.is_empty());
         assert!(
-            lines[at + 1].starts_with(&format!("      {preview}")),
+            lines[at + 1].starts_with(&format!("    {preview}")),
             "{:?}",
             lines[at + 1]
         );
@@ -4197,30 +4197,38 @@ mod tests {
         let mut app = app();
         let mine = app.discussions[2].messages.len() - 1;
         app.discussions[2].messages[mine].failed = true;
-        assert!(screen(&mut app).contains("\u{2757} Bob Dupont"));
+        let pills_of = |app: &App| {
+            pills(&app.discussions[2])
+                .into_iter()
+                .map(|(p, _)| p)
+                .collect::<String>()
+        };
+        assert_eq!(pills_of(&app), " ! ");
+        assert!(screen(&mut app).contains(" !  "));
         app.discussions[2].unread = 3;
-        assert!(screen(&mut app).contains("\u{2757}\u{2462} Bob Dupont"));
-        app.discussions[2].unread = 21;
-        assert!(
-            screen(&mut app).contains(" \u{2757} Bob Dupont"),
-            "no room for 21"
-        );
+        assert_eq!(pills_of(&app), " !  3 ");
         // Ours sent since: no longer flagged.
         app.push_message(2, Message::mine(1, "again".to_string(), None, false));
-        assert!(!screen(&mut app).contains('\u{2757}'));
+        assert_eq!(pills_of(&app), " 3 ");
     }
 
     #[test]
-    fn unread_badges() {
-        assert_eq!(unread_badge(0), "");
-        assert_eq!(unread_badge(1), "\u{2460}");
-        assert_eq!(unread_badge(20), "\u{2473}");
-        assert_eq!(unread_badge(21), "21");
-        assert_eq!(unread_badge(99), "99");
-        assert_eq!(unread_badge(100), "99+");
-        for n in 1..=100 {
-            assert!(ui::width_of(&unread_badge(n)) <= 3, "fits the prefix");
-        }
+    fn unread_pills() {
+        let mut discussion = Discussion::new("c".to_string(), "C".to_string());
+        let count = |d: &Discussion| pills(d).into_iter().map(|(p, _)| p).collect::<String>();
+        assert_eq!(count(&discussion), "");
+        discussion.unread = 1;
+        assert_eq!(
+            count(&discussion),
+            "\u{25cf}",
+            "a dot, as for a chat marked unread"
+        );
+        discussion.unread = 2;
+        assert_eq!(count(&discussion), " 2 ");
+        discussion.unread = 99;
+        assert_eq!(count(&discussion), " 99 ");
+        discussion.unread = 100;
+        assert_eq!(count(&discussion), " 99+ ");
     }
 
     /// A message `id` sent at `ms`, from someone else.
@@ -4330,9 +4338,15 @@ mod tests {
         let mut app = app();
         app.handle_key(key(KeyCode::Down));
         assert_eq!(app.discussions[1].unread, 2);
+        let chars: Vec<char> = screen(&mut app).chars().collect();
+        let lines: Vec<String> = chars.chunks(80).map(String::from_iter).collect();
+        let at = lines
+            .iter()
+            .position(|l| l.contains("Family Group"))
+            .unwrap();
         assert!(
-            screen(&mut app).contains("\u{2461} Family Group"),
-            "count in a circle"
+            lines[at + 1].ends_with(" 2  "),
+            "count at the end of the preview"
         );
         assert_eq!(app.handle_key(key(KeyCode::Enter)), Some(Action::Opened(1)));
         assert_eq!(app.discussions[1].unread, 0);
