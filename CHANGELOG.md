@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.14.0
+
+- New messages at the end of a chat's preview in the list, under the time, as in Signal and Google Messages: a dot for one (a chat marked unread too), beyond that their number in a pill, reversed in the accent ("99+" past 99), in place of a circled number in front of the name. A red "!" pill before it when our last message was not sent, in place of "❗". The name no longer behind a 4-column prefix. `ui::Tone::Pill`, `ui::Tone::AlertPill`.
+
 ## v1.13.0
 
 - `Event::Activity`: work in progress, shown dimmed after the name and version above the chat list ("gmessages-tui v1.4.0 · syncing 12/450 chats, 3200 messages"), until `None` (`App::activity`).
